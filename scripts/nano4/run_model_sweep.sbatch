@@ -13,6 +13,7 @@
 #   vlm_7b     qwen2.5vl:7b   + gemma3:4b    只放大 VLM
 #   llm_27b    qwen2.5vl:3b   + gemma3:27b   只放大 LLM
 #   both_mid   qwen2.5vl:7b   + gemma3:27b   兩者都放大（模型跟上面兩組共用，不多佔空間）
+#   qwen3vl_4b qwen3-vl:4b-instruct + gemma3:4b  只把 VLM 換成 Qwen3-VL
 #
 # 原本還有 qwen2.5vl:72b 的兩組（vlm_72b、both_big），但 72b 權重約 49GB，
 # 加上其他模型與 conda 環境會超過 /work 的 100GB 免費額度，先拿掉。
@@ -63,6 +64,9 @@ ARMS=(
     "vlm_7b   qwen2.5vl:7b  gemma3:4b"
     "llm_27b  qwen2.5vl:3b  gemma3:27b"
     "both_mid qwen2.5vl:7b  gemma3:27b"
+    # 1128 logit 實驗裡 Qwen3-VL 比 qwen2.5vl 好一些。要用 instruct 標籤：
+    # qwen3-vl:4b 預設是 Thinking 版，會先輸出推理過程（job 879411）
+    "qwen3vl_4b qwen3-vl:4b-instruct gemma3:4b"
 )
 
 # 只跑部分組別：SWEEP_ARMS="baseline vlm_7b" sbatch ...（預設全跑）。
