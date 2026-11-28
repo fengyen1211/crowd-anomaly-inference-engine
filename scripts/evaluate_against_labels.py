@@ -32,7 +32,8 @@ import json
 import re
 from pathlib import Path
 
-_ARMS = ["baseline", "vlm_7b", "llm_27b", "both_mid"]
+# 順序要跟 run_model_sweep.sbatch 的 ARMS 相同：log 裡的驗證結果依執行順序配對
+_ARMS = ["baseline", "vlm_7b", "llm_27b", "both_mid", "qwen3vl_4b"]
 _LEVEL_RANK = {"info": 0, "warning": 1, "critical": 2}
 _DANGER_TO_LEVEL = {"none": "info", "attention": "warning", "danger": "critical"}
 _VERDICT_RE = re.compile(r"VisualVerifier record_id=(\S+) verdict=(\w+)")
