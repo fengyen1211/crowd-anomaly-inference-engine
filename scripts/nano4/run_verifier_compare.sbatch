@@ -44,7 +44,7 @@ VERIFIERS=${VERIFIERS:-"gemma3:27b gemma3:4b gemma3:12b qwen3:8b qwen3:14b"}
 # PROMPTS="default contact obvious" VERIFIERS=gemma3:27b sbatch ...
 PROMPTS=${PROMPTS:-default}
 
-WORK=/work/$USER
+WORK=/work/$(id -un)   # 不用 $USER：從某些 ssh 連線送出的 job 會帶到錯的 USER
 OUT_DIR=reports/verifiers_${SLURM_JOB_ID}
 mkdir -p "$OUT_DIR"
 

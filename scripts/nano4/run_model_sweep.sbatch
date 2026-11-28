@@ -83,7 +83,7 @@ if [ -n "${SWEEP_ARMS:-}" ]; then
 fi
 echo "組別：$(printf '%s\n' "${ARMS[@]}" | awk '{print $1}' | tr '\n' ' ')"
 
-WORK=/work/$USER
+WORK=/work/$(id -un)   # 不用 $USER：從某些 ssh 連線送出的 job 會帶到錯的 USER
 OUT_DIR=reports/sweep_${SLURM_JOB_ID}
 mkdir -p "$OUT_DIR"
 

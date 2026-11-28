@@ -16,7 +16,7 @@
 # ============================================================
 set -eo pipefail   # 不用 -u：conda activate 會讀到未定義的變數而中斷
 
-WORK=/work/$USER
+WORK=/work/$(id -un)   # 不用 $USER：從某些 ssh 連線送出的 job 會帶到錯的 USER
 CONDA_ROOT=$WORK/miniconda3
 OLLAMA_DIR=$WORK/ollama
 

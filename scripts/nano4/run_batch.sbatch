@@ -33,7 +33,7 @@ set -eo pipefail   # 不用 -u：conda activate 會讀到未定義的變數而�
 INPUT=${1:-data/tinyformer7_events.json}
 OUTPUT=${2:-tinyformer7_pipeline_report_nano4_${SLURM_JOB_ID}.json}
 
-WORK=/work/$USER
+WORK=/work/$(id -un)   # 不用 $USER：從某些 ssh 連線送出的 job 會帶到錯的 USER
 
 # ---------- 環境 ----------
 source "$WORK/miniconda3/etc/profile.d/conda.sh"

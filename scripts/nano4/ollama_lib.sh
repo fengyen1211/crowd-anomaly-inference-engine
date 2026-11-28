@@ -9,7 +9,7 @@
 #   - 工作結束（EXIT）時自動關閉 Ollama
 # ============================================================
 
-OLLAMA_BIN=/work/$USER/ollama/bin/ollama
+OLLAMA_BIN=/work/$(id -un)/ollama/bin/ollama
 
 start_ollama() {
     # 沒裝好就直接停，不要進到下面的等待迴圈白等 2 分鐘才報錯
@@ -18,7 +18,7 @@ start_ollama() {
         exit 1
     fi
 
-    export OLLAMA_MODELS=/work/$USER/ollama_models
+    export OLLAMA_MODELS=/work/$(id -un)/ollama_models
 
     # H200 上 3b/4b 模型生成只有每秒 30-40 token，log 顯示兩個可疑設定：
     # - context：Ollama 依顯存自動開到 128k（模型上限），實際 prompt 約 3k，

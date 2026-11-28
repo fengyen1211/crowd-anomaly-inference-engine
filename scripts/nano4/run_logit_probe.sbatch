@@ -30,7 +30,7 @@ MODELS=${MODELS:-"qwen2.5vl:3b qwen2.5vl:7b"}
 EVENTS=${EVENTS:-"data/tinyformer7_events.json data/ucf_noncluster_events.json data/ucf_batch2_events.json"}
 REPEATS=${REPEATS:-1}
 
-WORK=/work/$USER
+WORK=/work/$(id -un)   # 不用 $USER：從某些 ssh 連線送出的 job 會帶到錯的 USER
 OUT_DIR=reports/logit_probe_${SLURM_JOB_ID}
 mkdir -p "$OUT_DIR"
 
