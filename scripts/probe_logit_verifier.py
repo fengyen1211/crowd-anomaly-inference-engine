@@ -48,6 +48,11 @@ from utils.schemas import RawEventRecord  # noqa: E402
 
 _SUFFIX = " Answer Yes or No."
 
+# --clip：同一則訊息帶多張連續影格（scripts/extract_event_clips.py 抽的，預設 5 張、間隔 0.5 秒）
+_CLIP_STEP_SEC = 0.5
+_CLIP_PREFIX = ("The {n} images are consecutive frames from the same surveillance camera, "
+                "{step} seconds apart, in time order. The red box marks the detected area. ")
+
 # 每個事件都問：框裡是不是人（「信任影像端、VLM 只抓框錯」的設計要的就是這題）
 _PERSON_Q = "Is there at least one real person inside the red box?"
 
@@ -89,7 +94,11 @@ class LogitAsker:
         self._model = model
         self._top = top_logprobs
 
-    def ask(self, image: bytes, question: str) -> dict:
+    def ask(self, image, question: str) -> dict:
+        """image 可以是一張圖（bytes）或依時間排序的多張圖（list，--clip 模式）。"""
+        images = image if isinstance(image, list) else [image]
+        if len(images) > 1:
+            question = _CLIP_PREFIX.format(n=len(images), step=_CLIP_STEP_SEC) + question
         payload = {
             "model": self._model,
             "stream": False,
@@ -98,10 +107,13 @@ class LogitAsker:
             "messages": [{
                 "role": "user",
                 "content": question + _SUFFIX,
-                "images": [base64.b64encode(image).decode("ascii")],
+                "images": [base64.b64encode(img).decode("ascii") for img in images],
             }],
             "options": {"num_predict": 1, "temperature": 0},
         }
+        if len(images) > 1:
+            # video 7 是 1280×720，5 張約 6,000 token，超過 Ollama 預設的 4096 context
+            payload["options"]["num_ctx"] = 8192
         start = time.time()
         resp = post_json_with_retry(self._url, payload, timeout=300, context=f"logit probe {self._model}").json()
         sec = time.time() - start
@@ -118,7 +130,7 @@ def probe(args) -> None:
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     results = json.loads(out_path.read_text(encoding="utf-8")) if out_path.exists() else {
-        "model": args.model, "events": args.events, "items": {}
+        "model": args.model, "events": args.events, "clip": args.clip, "items": {}
     }
     frames = FrameLoaderService()
     asker = LogitAsker(args.model)
@@ -133,7 +145,13 @@ def probe(args) -> None:
             continue
         record = RawEventRecord.model_validate(raw)
         images = {"main": frames.vlm_view_image(frames.load_full_frame(record), record.spatial_bbox, "full")}
-        if args.context:
+        if args.clip:
+            # 一次看整段：images["main"] 換成多張圖的 list，summarize 不用改
+            images = {"main": [
+                frames.vlm_view_image(frames.load_context_frame(f"clips/{rid}_{k}.jpg", rid), record.spatial_bbox, "full")
+                for k in range(args.clip)
+            ]}
+        elif args.context:
             for name, f in (("before", record.before_frame_file), ("after", record.after_frame_file)):
                 if f:
                     images[name] = frames.vlm_view_image(
@@ -285,6 +303,8 @@ def main() -> None:
     p.add_argument("--model", default="qwen2.5vl:3b")
     p.add_argument("--repeats", type=int, default=1, help="同一題重問次數（量穩定度）")
     p.add_argument("--no-context", dest="context", action="store_false", help="不問前後脈絡幀")
+    p.add_argument("--clip", type=int, default=0,
+                   help="改成一次看 N 張連續影格（frames/clips/，見 scripts/extract_event_clips.py）")
     p.set_defaults(func=probe)
 
     s = sub.add_parser("summarize", help="對標註算 AUROC、跟現行 verifier 比較")
