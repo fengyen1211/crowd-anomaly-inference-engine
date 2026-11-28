@@ -117,6 +117,10 @@ class LogitAsker:
         start = time.time()
         resp = post_json_with_retry(self._url, payload, timeout=300, context=f"logit probe {self._model}").json()
         sec = time.time() - start
+        if resp["message"].get("thinking") or not resp["message"].get("content"):
+            # job 879411：qwen3-vl:4b／8b 預設標籤是 Thinking 版，第一個 token 進了 thinking、
+            # content 是空的，logprobs 量到的是思考內容，分數沒有意義。改用 *-instruct 標籤
+            raise RuntimeError(f"{self._model} 沒有直接回答（可能是思考模式的模型），請改用 instruct 版本")
         lp = (resp.get("logprobs") or [{}])[0]
         return {
             "p_yes": p_yes(lp.get("top_logprobs", [])),
