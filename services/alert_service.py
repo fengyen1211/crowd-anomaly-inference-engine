@@ -46,7 +46,10 @@ _PANIC_EVENT_TYPES = {PredictedEventType.PANIC_DISPERSAL.value, "panic_scatter"}
 # 跟恐慌性移動一樣發 critical。推測類別常常不準（Explosion007 被標成
 # scene_arson），但這三類在第二批 11 筆中有 7 筆落在標準答案時段內，是場景
 # 類型裡比例最高的。設定 SCENE_CRITICAL=false 可關掉。
-_CRITICAL_SCENE_TYPES = {"scene_explosion", "scene_arson", "scene_shooting"}
+# 第三批（2026-11-29）場景類別改成大類：scene_fire_explosion 對應爆炸／縱火
+# （3 筆中 2 筆在標準答案時段內）；槍擊被併進 scene_violence（打架、攻擊、搶劫、
+# 槍擊、虐待），範圍太廣，維持 warning。舊名稱保留給第二批資料。
+_CRITICAL_SCENE_TYPES = {"scene_explosion", "scene_arson", "scene_shooting", "scene_fire_explosion"}
 
 
 class AlertComposerService:

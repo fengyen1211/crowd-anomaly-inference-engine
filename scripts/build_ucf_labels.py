@@ -37,6 +37,15 @@ Assault008 是影像端手標，其餘是 UCF-Crime 官方時段標註。
     python scripts/build_ucf_labels.py --events data/ucf_batch2_events.json \
         --ranking <第二批資料夾>/ranking.md --output data/labels_ucf2_gt.json
 
+第三批（非群聚資料v3，2026-11-29）沒附 ranking.md，影片跟第二批相同，
+用 --gt-from-labels 從第二批標註的 note（「標準答案 A–Bs、C–Ds（類別）」）
+還原時段；第二批的資料夾已不在本機時也能用：
+    python scripts/build_ucf_labels.py --events data/ucf_batch3_events.json \
+        --gt-from-labels data/labels_ucf2_gt.json --output data/labels_ucf3_gt.json
+
+Normal_Videos_* 沒有異常時段：上面的事件一律標 occurred_scene=no、
+danger=none（影像端誤報），不再略過（第三批 Normal_Videos_150／401 各有 1 筆）。
+
 使用方式（在 project/ 目錄下執行）：
     python scripts/build_ucf_labels.py
     python scripts/evaluate_against_labels.py data/labels_ucf_gt.json \
@@ -87,7 +96,7 @@ _DANGER_BY_CATEGORY = {
     "Vandalism": "attention",
 }
 
-_GROUP_RE = re.compile(r"^ucf2?_(.+)_during$")
+_GROUP_RE = re.compile(r"^ucf\d*_(.+)_during$")
 _RANKING_SEGMENT_RE = re.compile(r"([\d.]+)-([\d.]+)")
 
 
@@ -106,6 +115,26 @@ def _load_ranking(path: Path) -> Dict[str, Segments]:
     return truth
 
 
+_NOTE_TRUTH_RE = re.compile(r"標準答案 (.+?)（")
+
+
+def _load_truth_from_labels(path: Path) -> Dict[str, Segments]:
+    """從本腳本先前輸出的標註檔 note 還原每支影片的標準答案時段。"""
+    truth: Dict[str, Segments] = {}
+    for label in json.loads(path.read_text(encoding="utf-8"))["labels"]:
+        m = _NOTE_TRUTH_RE.search(label.get("note", ""))
+        video = re.sub(r"^ucf\d*_", "", label["record_id"]).rsplit("_", 1)[0]
+        if not m:
+            continue
+        segments = [(float(a), float(b)) for a, b in re.findall(r"([\d.]+)–([\d.]+)s", m.group(1))]
+        if truth.get(video, segments) != segments:
+            raise SystemExit(f"{path}：{video} 的標準答案前後不一致")
+        truth[video] = segments
+    if not truth:
+        raise SystemExit(f"{path} 的 note 裡讀不到任何標準答案時段")
+    return truth
+
+
 def _fmt(segments: Segments) -> str:
     return "、".join(f"{a}–{b}s" for a, b in segments)
 
@@ -119,11 +148,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="UCF 標準答案時段 -> 每筆事件標註")
     parser.add_argument("--events", type=Path, default=_DEFAULT_EVENTS, help="build_tinyformer_events.py --ucf-root 的輸出")
     parser.add_argument("--ranking", type=Path, help="第二批的 ranking.md；不給就用第一批寫死的時段")
+    parser.add_argument("--gt-from-labels", type=Path, help="從既有標註檔（例如 labels_ucf2_gt.json）的 note 還原時段")
     parser.add_argument("--output", type=Path, default=_DEFAULT_OUTPUT)
     args = parser.parse_args()
 
+    if args.ranking and args.gt_from_labels:
+        raise SystemExit("--ranking 和 --gt-from-labels 只能擇一")
     if args.ranking:
         ground_truth = _load_ranking(args.ranking)
+    elif args.gt_from_labels:
+        ground_truth = _load_truth_from_labels(args.gt_from_labels)
     else:
         ground_truth = {v: [seg] for v, seg in _GROUND_TRUTH_BATCH1.items()}
 
@@ -134,6 +168,8 @@ def main() -> None:
     skipped = []
     for r in records:
         video = _video_of(r)
+        if video is not None and video.startswith("Normal_Videos") and video not in ground_truth:
+            ground_truth[video] = []
         if video is None or video not in ground_truth:
             skipped.append(r["record_id"])
             continue
@@ -152,6 +188,7 @@ def main() -> None:
             "note": (
                 f"代表幀 frame {frame}（{sec:.1f}s）"
                 f"{'在' if inside else '不在'}標準答案 {_fmt(segments)}（{category}）內"
+                if segments else f"代表幀 frame {frame}（{sec:.1f}s），正常影片沒有異常時段"
             ),
         })
         per_video[video]["yes" if inside else "no"] += 1
@@ -162,7 +199,7 @@ def main() -> None:
             {
                 "video": "ucf_noncluster",
                 "method": "auto from ground-truth time windows "
-                          f"({args.ranking.name if args.ranking else 'README'}); "
+                          f"({(args.ranking or args.gt_from_labels).name if (args.ranking or args.gt_from_labels) else 'README'}); "
                           "representative frame inside any window = occurred",
                 "danger_by_category": _DANGER_BY_CATEGORY,
                 "labels": labels,
@@ -176,7 +213,7 @@ def main() -> None:
     print(f"{'影片':<16}{'標準答案(秒)':<22}{'在時段內':>8}{'時段外':>8}")
     for video in sorted(per_video):
         c = per_video[video]
-        windows = ", ".join(f"{a}-{b}" for a, b in ground_truth[video])
+        windows = ", ".join(f"{a}-{b}" for a, b in ground_truth[video]) or "—（正常）"
         print(f"{video:<16}{windows:<22}{c['yes']:>8}{c['no']:>8}")
     total = Counter()
     for c in per_video.values():

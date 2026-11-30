@@ -33,6 +33,16 @@ group_id 改成 `ucf2_<影片>_during`，畫面檔名也用同樣前綴，避免
 ----------
 第二批解壓後多一層：<root>/<影片>_clean/<影片>_clean/...，兩種結構都支援。
 
+第三批（非群聚資料v3，2026-11-29）
+-----------------------------------
+同 32 支影片，影像端改了合併規則（99 -> 45 筆），場景類別改成大類
+（scene_violence / scene_property / scene_fire_explosion / scene_traffic /
+scene_uncertain…），engine_records 多了 start/end_frame_idx、camera_id、
+bbox_kind。段落範圍優先用 start/end_frame_idx，沒有才從 caption 讀。
+用 --prefix ucf3 避免跟第二批撞名：
+    python scripts/build_engine_records.py --root ../非群聚資料v3 --prefix ucf3 \
+        --output data/ucf_batch3_events.json
+
 使用方式（在 project/ 目錄下執行）：
     python scripts/build_engine_records.py --root ../非群聚資料_給推論端_第二批_1116/非群聚資料_給AI端_第二批_1116
     python scripts/build_engine_records.py --root <同上> --videos Arrest001 Explosion007
@@ -71,7 +81,7 @@ from utils.schemas import RawEventRecord  # noqa: E402
 
 _DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 _OUTPUT_PATH = _DATA_DIR / "ucf_batch2_events.json"
-_PREFIX = "ucf2"
+_DEFAULT_PREFIX = "ucf2"
 _SEGMENT_RE = re.compile(r"異常區間 frame (\d+)-(\d+)")
 
 
@@ -100,8 +110,11 @@ def _context_range(record: Dict[str, Any]) -> Optional[Tuple[int, int]]:
     if event_type in _PEAK_CONTEXT_TYPES:
         return peak - _PEAK_CONTEXT_OFFSET_FRAMES, peak + _PEAK_CONTEXT_OFFSET_FRAMES
     if event_type in _CONTEXT_FRAME_TYPES:
-        m = _SEGMENT_RE.search(record.get("caption", ""))
-        start, end = (int(m.group(1)), int(m.group(2))) if m else (peak, peak)
+        if record.get("start_frame_idx") is not None and record.get("end_frame_idx") is not None:
+            start, end = int(record["start_frame_idx"]), int(record["end_frame_idx"])
+        else:
+            m = _SEGMENT_RE.search(record.get("caption", ""))
+            start, end = (int(m.group(1)), int(m.group(2))) if m else (peak, peak)
         return start - _CONTEXT_OFFSET_FRAMES, end + _CONTEXT_OFFSET_FRAMES
     return None
 
@@ -112,6 +125,7 @@ def _build_video(
     frames_dir: Path,
     clip: Any,
     frame_loader: FrameLoaderService,
+    prefix: str,
 ) -> List[Dict[str, Any]]:
     source_json = video_dir / f"tinyformer_clean_events_{name}.json"
     dataset_dir = video_dir / f"tinyformer_clean_dataset_{name}"
@@ -127,11 +141,15 @@ def _build_video(
         frame_idx = int(src["frame_idx"])
         frame_path = dataset_dir / "DURING" / f"frame_{frame_idx:05d}.jpg"
         if not frame_path.exists():
+            # 第三批起影像端另附 engine_frames/<frame_file>；有 44/45 張和 DURING 同名幀相同，
+            # Arrest007_2776 的代表幀不在 DURING（clean dataset 把它切在 BEFORE 邊界外）
+            frame_path = video_dir / "engine_frames" / src["frame_file"]
+        if not frame_path.exists():
             raise SystemExit(f"找不到代表幀：{frame_path}（record {src['record_id']}）")
         frame_bytes = frame_path.read_bytes()
         width, height = Image.open(io.BytesIO(frame_bytes)).size
 
-        record_id = f"{_PREFIX}_{src['record_id']}"
+        record_id = f"{prefix}_{src['record_id']}"
         frame_file = f"{record_id}_frame_{frame_idx:05d}.jpg"
         (frames_dir / frame_file).write_bytes(frame_bytes)
 
@@ -153,7 +171,7 @@ def _build_video(
             )
             names = []
             for fid in ids:
-                fname = f"{_PREFIX}_{name}_context_frame_{fid:05d}.jpg"
+                fname = f"{prefix}_{name}_context_frame_{fid:05d}.jpg"
                 (frames_dir / fname).write_bytes(clean_index[fid].read_bytes())
                 names.append(fname)
             before_file, after_file = names
@@ -161,7 +179,7 @@ def _build_video(
         embedding = clip.embed_image([frame_bytes])[0]
         record = {
             "record_id": record_id,
-            "group_id": f"{_PREFIX}_{name}_during",
+            "group_id": f"{prefix}_{name}_during",
             "member_ids": src.get("member_ids", []),
             "member_count": src.get("member_count", len(src.get("member_ids", []))),
             "frame_file": frame_file,
@@ -190,9 +208,10 @@ def _build_video(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="影像端 engine_records -> 推論端事件 JSON")
-    parser.add_argument("--root", type=Path, required=True, help="非群聚資料第二批的資料夾（含 *_clean 與 ranking.md）")
+    parser.add_argument("--root", type=Path, required=True, help="非群聚資料（第二批起）的資料夾（含 *_clean 與 ranking.md）")
     parser.add_argument("--videos", nargs="+", help="只處理這幾支")
     parser.add_argument("--output", type=Path, default=_OUTPUT_PATH)
+    parser.add_argument("--prefix", default=_DEFAULT_PREFIX, help="record_id／畫面檔名前綴（第二批 ucf2、第三批 ucf3）")
     args = parser.parse_args()
 
     frames_dir = Path(get_settings().frames_dir)
@@ -202,7 +221,7 @@ def main() -> None:
 
     records: List[Dict[str, Any]] = []
     for name, video_dir in _video_dirs(args.root, args.videos):
-        records.extend(_build_video(name, video_dir, frames_dir, clip, frame_loader))
+        records.extend(_build_video(name, video_dir, frames_dir, clip, frame_loader, args.prefix))
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps({"records": records}, ensure_ascii=False, indent=2), encoding="utf-8")
