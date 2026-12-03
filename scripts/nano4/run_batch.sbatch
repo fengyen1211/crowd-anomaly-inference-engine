@@ -51,7 +51,7 @@ source scripts/nano4/ollama_lib.sh
 start_ollama
 
 # 已下載過的模型 pull 只會檢查版本，很快
-"$OLLAMA_BIN" pull qwen2.5vl:3b
+"$OLLAMA_BIN" pull qwen3-vl:4b-instruct
 "$OLLAMA_BIN" pull gemma3:4b
 
 # ---------- 跑批次 pipeline ----------

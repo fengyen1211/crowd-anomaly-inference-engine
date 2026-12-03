@@ -289,6 +289,7 @@ class OrchestratorService:
             preliminary_alert_level=stage.preliminary_alert.severity,
             verification_verdict=vlm_observation.verification_verdict.value,
             merged_into=stage.merged_into,
+            vlm_confirmed=alert.vlm_confirmed,
         )
 
     def _load_context_frames(self, record: RawEventRecord) -> Optional[List[bytes]]:

@@ -5,15 +5,15 @@
 # pipeline，每一組各產生一份報告，最後用 scripts/compare_model_reports.py
 # 彙整比較。
 #
-# 本機只有 4GB VRAM，config.yaml 選的是 qwen2.5vl:3b + gemma3:4b；
+# 本機只有 4GB VRAM，原本 config.yaml 選的是 qwen2.5vl:3b + gemma3:4b；
 # H200 有 141GB 顯存，可以測更大的模型。實驗設計一次只換一個元件，
 # 才分得出品質變化是 VLM 還是 LLM 造成的：
 #
-#   baseline   qwen2.5vl:3b   + gemma3:4b    （目前 config.yaml 的設定）
+#   baseline   qwen2.5vl:3b   + gemma3:4b    （2026-12-03 前 config.yaml 的設定）
 #   vlm_7b     qwen2.5vl:7b   + gemma3:4b    只放大 VLM
 #   llm_27b    qwen2.5vl:3b   + gemma3:27b   只放大 LLM
 #   both_mid   qwen2.5vl:7b   + gemma3:27b   兩者都放大（模型跟上面兩組共用，不多佔空間）
-#   qwen3vl_4b qwen3-vl:4b-instruct + gemma3:4b  只把 VLM 換成 Qwen3-VL
+#   qwen3vl_4b qwen3-vl:4b-instruct + gemma3:4b  只把 VLM 換成 Qwen3-VL（2026-12-03 起 config.yaml 的設定）
 #
 # 原本還有 qwen2.5vl:72b 的兩組（vlm_72b、both_big），但 72b 權重約 49GB，
 # 加上其他模型與 conda 環境會超過 /work 的 100GB 免費額度，先拿掉。

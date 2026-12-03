@@ -11,6 +11,10 @@ services/alert_service.py
 等級採「信任影像端」：影像端偵測到就發，驗證只在 contradict（描述明顯是
 別的事）時把它降成 info，uncertain 照發。見 _severity() 的說明。
 
+驗證判 support 不改等級，只在警報加 vlm_confirmed（標題標「VLM 已確認」），
+列表／推播用 alert_sort_key() 讓同等級裡 VLM 已確認的排前面（2026-12-03 決定，
+見 utils.schemas.Alert.vlm_confirmed 的數據）。
+
 最終警報的等級跟初步警報一樣只看驗證結論，不看推論 LLM 的 final_verdict。
 sweep_565835 裡 gemma3:4b 的推論把驗證判為 contradict（描述寫「觀眾隨音樂
 擺動，沒有明顯四散」）的 panic_scatter 事件判成 confirmed、升成 critical；
@@ -67,8 +71,9 @@ class AlertComposerService:
         組成最終的警報內容：等級依驗證結論（見檔案頂端說明），文字來自推論 LLM。
         """
         severity = _severity_from_verification(event_record, vlm_observation)
+        confirmed = _vlm_confirmed(vlm_observation)
 
-        title = f"[{severity.value.upper()}] {event_record.predicted_event_type} 事件"
+        title = f"[{severity.value.upper()}{_CONFIRMED_TAG if confirmed else ''}] {event_record.predicted_event_type} 事件"
         short_message = analysis_result.summary
         full_report = "\n".join(
             [
@@ -90,6 +95,7 @@ class AlertComposerService:
             full_report=full_report,
             recommended_actions=analysis_result.recommended_actions,
             frame_file=event_record.frame_file,
+            vlm_confirmed=confirmed,
         )
         logger.info(
             "AlertComposerService 組成警報：record_id=%s severity=%s",
@@ -130,7 +136,8 @@ class AlertComposerService:
         """
         severity = _severity_from_verification(event_record, vlm_observation)
         revoked = severity != preliminary_alert.severity
-        tag = "撤回" if revoked else "確認"
+        confirmed = not revoked and _vlm_confirmed(vlm_observation)
+        tag = "撤回" if revoked else "確認" + (_CONFIRMED_TAG if confirmed else "")
         verification = (
             f"視覺驗證：{vlm_observation.verification_verdict.value}"
             f"（信心分數：{vlm_observation.visual_confidence:.2f}）"
@@ -150,6 +157,7 @@ class AlertComposerService:
                 ]
             ),
             frame_file=event_record.frame_file,
+            vlm_confirmed=confirmed,
         )
         logger.info(
             "AlertComposerService 驗證後警報：record_id=%s severity=%s（%s）",
@@ -180,6 +188,23 @@ class AlertComposerService:
             full_report=reason,
             frame_file=event_record.frame_file,
         )
+
+
+_CONFIRMED_TAG = "・VLM 已確認"
+_SEVERITY_RANK = {AlertSeverity.CRITICAL: 0, AlertSeverity.WARNING: 1, AlertSeverity.INFO: 2}
+
+
+def _vlm_confirmed(vlm_observation: VLMObservation) -> bool:
+    return vlm_observation.verification_verdict == VerificationVerdict.SUPPORT
+
+
+def alert_sort_key(alert: Alert) -> tuple:
+    """
+    警報列表／推播的排序：先依等級（critical > warning > info），同等級內
+    VLM 已確認的排前面。呼叫端再自行加上時間（新的在前）當第三順位：
+        sorted(alerts, key=alert_sort_key)
+    """
+    return (_SEVERITY_RANK[alert.severity], not alert.vlm_confirmed)
 
 
 def _severity_from_verification(event_record: RawEventRecord, vlm_observation: VLMObservation) -> AlertSeverity:

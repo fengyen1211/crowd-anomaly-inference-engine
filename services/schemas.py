@@ -37,3 +37,5 @@ class PipelineOutput(BaseModel):
     # 併入同一支攝影機較早發出的警報時，那則警報的 record_id（不另外通知），
     # 見 services/alert_throttle.py
     merged_into: Optional[str] = None
+    # 驗證判 support 且沒被撤回（見 utils.schemas.Alert.vlm_confirmed）
+    vlm_confirmed: bool = False
