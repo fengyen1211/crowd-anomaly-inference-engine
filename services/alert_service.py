@@ -10,6 +10,9 @@ services/alert_service.py
 
 等級採「信任影像端」：影像端偵測到就發，驗證只在 contradict（描述明顯是
 別的事）時把它降成 info，uncertain 照發。見 _severity() 的說明。
+2026-12-06 起撤回預設關（VLM_RETRACTION，見 config/settings.py 的
+vlm_retraction）：qwen3-vl 撤錯真事件的代價大於少掉的誤報，contradict
+現在只是不標「VLM 已確認」。
 
 驗證判 support 不改等級，只在警報加 vlm_confirmed（標題標「VLM 已確認」），
 列表／推播用 alert_sort_key() 讓同等級裡 VLM 已確認的排前面（2026-12-03 決定，
@@ -131,8 +134,8 @@ class AlertComposerService:
         """
         VLM 描述與驗證完成後確認或撤回初步警報，不等 RAG + LLM。
 
-        驗證判 contradict 時等級降成 info，標題標「撤回」，讓前端把已送出的
-        初步警報收回；其餘情況維持初步警報的等級，補上畫面觀察。
+        開了 VLM_RETRACTION 且驗證判 contradict 時等級降成 info，標題標「撤回」，
+        讓前端把已送出的初步警報收回；其餘情況維持初步警報的等級，補上畫面觀察。
         """
         severity = _severity_from_verification(event_record, vlm_observation)
         revoked = severity != preliminary_alert.severity
@@ -208,17 +211,23 @@ def alert_sort_key(alert: Alert) -> tuple:
 
 
 def _severity_from_verification(event_record: RawEventRecord, vlm_observation: VLMObservation) -> AlertSeverity:
-    """依驗證結論決定等級：只有 contradict 會推翻影像端的判斷。"""
+    """
+    依驗證結論決定等級：只有 contradict 會推翻影像端的判斷，而且要開
+    VLM_RETRACTION（預設關，見 config/settings.py 的 vlm_retraction）。
+    """
     return _severity(
         event_record.predicted_event_type,
-        rejected=vlm_observation.verification_verdict == VerificationVerdict.CONTRADICT,
+        rejected=(
+            get_settings().vlm_retraction
+            and vlm_observation.verification_verdict == VerificationVerdict.CONTRADICT
+        ),
     )
 
 
 def _severity(event_type: str, rejected: bool) -> AlertSeverity:
     """
     純規則邏輯（信任影像端）：
-    1. 驗證判 contradict（描述明顯是別的事）-> info
+    1. 驗證判 contradict（描述明顯是別的事）且開了 VLM_RETRACTION -> info
     2. 恐慌性移動（見 _PANIC_EVENT_TYPES）-> critical，影響人身安全風險最高
     3. 場景模型推測的爆炸、縱火、槍擊（見 _CRITICAL_SCENE_TYPES）-> critical
     4. 其餘（support、uncertain）-> warning

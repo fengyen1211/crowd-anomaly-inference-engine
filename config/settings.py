@@ -106,6 +106,11 @@ class Settings(BaseSettings):
     # 場景模型推測為爆炸、縱火、槍擊的事件發 critical（環境變數 SCENE_CRITICAL），
     # 見 services/alert_service.py 的 _CRITICAL_SCENE_TYPES
     scene_critical: bool = True
+    # 驗證判 contradict 時是否撤回初步警報（環境變數 VLM_RETRACTION）。預設關：
+    # temperature=0 的 sweep 974459（UCF batch 1，qwen3-vl:4b-instruct）13 次撤回裡
+    # 4 次撤掉真事件（3 fight、1 crowd_locked），誤報只少 5 筆；batch 2／3 各只撤
+    # 1 次。關掉後 contradict 維持影像端的等級，只是不標「VLM 已確認」。
+    vlm_retraction: bool = False
     # 同一支攝影機上次發出警報後幾秒內、等級沒有更高的新警報併進既有警報、
     # 不另外通知（環境變數 ALERT_MERGE_SEC，0 表示不合併），見
     # services/alert_throttle.py；VIDEO_FPS 用來把 frame_idx 換成秒數
