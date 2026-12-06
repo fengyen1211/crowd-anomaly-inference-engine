@@ -132,5 +132,13 @@ class Alert(BaseModel):
     full_report: str
     recommended_actions: List[str] = Field(default_factory=list)
     frame_file: str
+    # 同一支攝影機短時間內已經發過警報時，這則併入的那則警報的 record_id
+    # （前端更新既有警報、不另外通知），見 services/alert_throttle.py
+    merged_into: Optional[str] = None
+    # 驗證判 support（VLM 畫面描述支持偵測結果）：等級不變，只用來在同等級內
+    # 排前面（見 services/alert_service.py 的 alert_sort_key()）。qwen3-vl 下
+    # 三批 UCF 資料中，support 的警報落在標準答案時段內的比例約是非 support 的
+    # 2 倍（0.63/0.43/0.48 vs 0.34/0.22/0.27），但仍有 3–5 成是誤報，所以不升級
+    vlm_confirmed: bool = False
 
     # TODO: 補上 alert_id、created_at、是否已讀/已處理 等欄位

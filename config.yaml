@@ -36,6 +36,14 @@ vlm:
   # 選型測試（scripts/compare_vlm_llm_candidates.py）比較過 qwen2.5vl:3b 與
   # minicpm-v：qwen2.5vl:3b 速度快了近一倍，且正確描述出畫面中的方向性
   # 異常，minicpm-v 描述較籠統、也沒抓到異常，因此選用 qwen2.5vl:3b。
-  # 需要先啟動 Ollama 服務並 `ollama pull qwen2.5vl:3b`。
+  # 2026-12-03 改用 qwen3-vl:4b-instruct（要用 instruct 版；預設 tag 是思考版，
+  # content 會是空的）：三批 UCF 的 Nano4 sweep 漏報第二、三批 0，第一批
+  # 7/47（880190）、重跑 2/47（959255），qwen2.5vl:3b 是 0/47——錯誤撤回多是
+  # crowd_locked 判「人很少」和畫面看不到的打架。驗證判 support 時落在標準答案
+  # 時段內的比例約為非 support 的 2 倍
+  # （qwen2.5vl:3b 沒有這個差距），警報的「VLM 已確認」標記才有意義；
+  # 代價是驗證多約 0.8 秒、描述長約 1.7 倍（都是繁體中文）。
+  # 本機 4GB 顯存跑不動或還沒下載時，可用環境變數 VLM_MODEL=qwen2.5vl:3b 改回。
+  # 需要先啟動 Ollama 服務並 `ollama pull qwen3-vl:4b-instruct`。
   provider: ollama
-  model: qwen2.5vl:3b
+  model: qwen3-vl:4b-instruct

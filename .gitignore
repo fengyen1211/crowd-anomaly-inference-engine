@@ -51,3 +51,6 @@ reports/
 
 # Nano4 sbatch 與 Ollama 服務的 log（含帳號、/work 路徑、節點名稱），跟 reports/ 一樣不進版控
 logs/
+
+# scripts/extract_event_clips.py 從原始影片抽出的連續影格，影片不在 repo 裡，抽出來的也不進版控
+frames/clips/

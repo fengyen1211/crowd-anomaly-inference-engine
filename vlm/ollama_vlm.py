@@ -94,7 +94,13 @@ class OllamaVLM(BaseVLM):
             # 前後脈絡幀共 3 張）時，6 次都在第一次請求陷入重複生成，5 分鐘內
             # 產生 9,600～11,300 token 才被 300 秒逾時切斷（正常描述約 220 token）。
             # 沒有上限的話只能靠逾時止血，每次白等 5 分鐘。
-            "options": {"num_predict": self._max_tokens},
+            #
+            # temperature=0：同一張畫面每次要描述得一樣。沒設時用 Ollama 預設的隨機
+            # 取樣，同一版程式重跑（880190 vs 959255，qwen3-vl:4b-instruct）驗證結論
+            # 有 34/99 筆不同、漏報在 2～7 之間跳動，實驗之間無法比較。驗證端在
+            # 1fd4868 已經固定 temperature=0。拒答重試改看另一張圖＋另一個 prompt、
+            # 重複生成靠 _truncate_repetition 截斷，都不依賴隨機取樣。
+            "options": {"num_predict": self._max_tokens, "temperature": 0},
         }
         if self._num_thread > 0:
             payload["options"]["num_thread"] = self._num_thread
