@@ -24,11 +24,17 @@ contradict 的條件有三個版本（VERIFIER_PROMPT，見 config/settings.py�
   「友好的握手或擁抱」，verifier 據此判 contradict 撤回了警報
 - obvious：只有明顯的偵測錯誤才判 contradict（畫面裡沒有人、插圖或文字
   畫面、人數明顯不夠），描述的行為跟事件不同只判 uncertain
+- benign：contradict 同 contact，但 support 多一道關卡：每種事件附上外觀相似
+  的正常情況（打架對擁抱、玩鬧；人群停滯對排隊、看表演……），描述寫的動作
+  用正常情況一樣說得通時判 uncertain。參考 CEAVAD（arXiv 2608.09908）：VLM
+  看得出「像危險」（hazard resemblance）不代表真的異常，要拿危險假設跟同樣
+  外觀的正常解釋比較，正常解釋說不通才接受。關掉撤回（VLM_RETRACTION）之後
+  support 決定「VLM 已確認」標籤，所以這一版要提高的是確認的準確度
 """
 
 from typing import Dict, List, Literal
 
-PromptVariant = Literal["default", "contact", "obvious"]
+PromptVariant = Literal["default", "contact", "obvious", "benign"]
 
 # 行為說明寫「核心動作」，不寫「突然」這類程度詞：程度詞會讓 LLM 要求描述
 # 逐字出現同樣的字眼，第一版因此把「人群開始四散」也判成 uncertain
@@ -68,6 +74,34 @@ _SCENE_CONTRADICT_RULE = (
 )
 
 
+# benign 版本：每種事件外觀相似的正常情況（CEAVAD 的 benign counterpart）
+_BENIGN_COUNTERPARTS = {
+    "fight": "擁抱、打招呼、玩鬧、跳舞、運動或比賽、一起搬東西、扶人起身、擠在一起排隊",
+    "sprint_spike": "慢跑或運動、趕車或趕路、小孩跑跳、騎腳踏車或滑板",
+    "crowd_locked": "排隊、等車或等紅燈、觀眾在看表演、在攤位或店門口購物",
+    "panic_scatter": "活動散場、各自走向不同方向離開、過馬路時人群分開",
+    "panic_dispersal": "活動散場、各自走向不同方向離開、過馬路時人群分開",
+    "counter_flow": "有人回頭找人或找東西、逆向但步調正常地走路",
+    "reverse_flow": "有人回頭找人或找東西、逆向但步調正常地走路",
+    "abnormal_gathering": "排隊、等候、圍觀街頭表演、朋友聚會聊天",
+}
+_SCENE_BENIGN = (
+    "燈光、車燈或夕陽造成的亮光與反光、蒸氣或霧氣、玩鬧或運動、搬運或整理物品、"
+    "一般行車與停車、店員或警衛的日常工作"
+)
+_BENIGN_RULE = (
+    "\n- support 還要再確認一件事：外觀相似的正常情況（{benign}）不能同樣說得通。"
+    "如果描述的動作用這些正常情況一樣解釋得通（例如「兩人靠在一起、手臂交纏」也可能是擁抱），判 uncertain；"
+    "只有描述寫出正常情況解釋不了的細節（例如出拳、有人被推倒、火焰、物品被砸毀）才判 support"
+)
+
+
+def _benign_for(event_type: str):
+    if event_type.startswith(_SCENE_PREFIX):
+        return _SCENE_BENIGN
+    return _BENIGN_COUNTERPARTS.get(event_type)
+
+
 def _hint_for(event_type: str):
     """事件類型的行為說明；場景事件依推測類別產生，未知類型回傳 None。"""
     if event_type.startswith(_SCENE_PREFIX):
@@ -81,7 +115,7 @@ _INSTRUCTION = """影像分析系統判斷某個畫面中出現了「{event_type
 「{description}」
 
 請只根據這段描述中寫出的內容，判斷描述是否支持系統的判斷：
-- support：描述中直接寫出這個行為的核心動作。用詞不必完全相同（例如描述寫「有人在奔跑」就支持「有人在奔跑或明顯加速移動」）
+- support：描述中直接寫出這個行為的核心動作。用詞不必完全相同（例如描述寫「有人在奔跑」就支持「有人在奔跑或明顯加速移動」）{benign_rule}
 {contradict_rule}
 - uncertain：描述完全沒有提到相關的動作，或只有「有人在移動」這類泛泛的說法
 
@@ -103,6 +137,7 @@ _CONTRADICT_RULES = {
                "描述的人在做別的事（例如聊天、走動、擁抱）不算 contradict，判 uncertain",
 }
 _CONTRADICT_RULES["contact"] = _CONTRADICT_RULES["default"]
+_CONTRADICT_RULES["benign"] = _CONTRADICT_RULES["default"]
 
 # contact 版本的額外規則：VLM 常把衝突合理化成友善的身體接觸（1103 報告四之 3）
 _CONTACT_EXCEPTIONS = {
@@ -120,9 +155,11 @@ class VerificationPromptBuilder:
         contradict_rule = _CONTRADICT_RULES[variant]
         if event_type.startswith(_SCENE_PREFIX):
             contradict_rule = _SCENE_CONTRADICT_RULE
-        elif variant == "contact":
+        elif variant in ("contact", "benign"):
             contradict_rule += _CONTACT_EXCEPTIONS.get(event_type, "")
+        benign = _benign_for(event_type) if variant == "benign" else None
         content = _INSTRUCTION.format(
+            benign_rule=_BENIGN_RULE.format(benign=benign) if benign else "",
             contradict_rule=contradict_rule,
             event_type=event_type,
             hint_clause=f"（{hint}）" if hint else "",

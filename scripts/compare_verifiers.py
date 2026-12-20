@@ -22,7 +22,7 @@ scripts/compare_verifiers.py
     # 3. 彙整成一張表
     python scripts/compare_verifiers.py summarize reports/verifiers --reference gemma3:27b
 
-步驟 2 加 --prompt contact／obvious 改用其他版本的 contradict 條件（見
+步驟 2 加 --prompt contact／obvious／benign 改用其他版本的 contradict 條件（見
 prompts/verification_prompt.py），彙整時以「模型/版本」區分。
 
 Nano4 上用 scripts/nano4/run_verifier_compare.sbatch 一次跑完三步。
@@ -190,7 +190,7 @@ def main() -> None:
     p = sub.add_parser("verify", help="用 LLM（LLM_MODEL）驗證描述")
     p.add_argument("--descriptions", required=True, help="describe 產生的描述檔")
     p.add_argument("--output", required=True, help="結果輸出路徑")
-    p.add_argument("--prompt", default="default", choices=["default", "contact", "obvious"],
+    p.add_argument("--prompt", default="default", choices=["default", "contact", "obvious", "benign"],
                    help="contradict 條件的版本（見 prompts/verification_prompt.py）")
 
     p = sub.add_parser("summarize", help="彙整同一目錄下各模型的結果")

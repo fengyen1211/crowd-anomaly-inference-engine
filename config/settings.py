@@ -102,7 +102,7 @@ class Settings(BaseSettings):
     # prompts/verification_prompt.py；信任影像端之後只有 contradict 會撤回警報。
     # 預設 contact：verifiers_752027（UCF 98 筆）default 撤回錯 2 筆（真打架被
     # 寫成接吻、擁抱），contact 0 筆；obvious 一筆都沒擋對
-    verifier_prompt: Literal["default", "contact", "obvious"] = "contact"
+    verifier_prompt: Literal["default", "contact", "obvious", "benign"] = "contact"
     # 場景模型推測為爆炸、縱火、槍擊的事件發 critical（環境變數 SCENE_CRITICAL），
     # 見 services/alert_service.py 的 _CRITICAL_SCENE_TYPES
     scene_critical: bool = True
