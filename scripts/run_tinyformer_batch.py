@@ -33,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from pydantic import ValidationError  # noqa: E402
 
 from app.dependencies import get_orchestrator_service  # noqa: E402
+from config.settings import get_settings  # noqa: E402
 from config.yaml_config import load_config  # noqa: E402
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -64,13 +65,27 @@ def main() -> None:
         record_id = record.get("record_id")
         print(f"\n[{i + 1}/{len(records)}] 處理事件：{record_id}（predicted_event_type={record.get('predicted_event_type')}）")
         start = time.time()
+        # 初步警報：影像端偵測到就發；驗證後警報：VLM 確認或撤回；兩者都不等 RAG + LLM
+        preliminary_at, verified_at = [], []
         try:
-            output = orchestrator.process_event(record)
+            output = orchestrator.process_event(
+                record,
+                on_preliminary_alert=lambda alert: preliminary_at.append(time.time()),
+                on_verified_alert=lambda alert: verified_at.append(time.time()),
+            )
             elapsed = time.time() - start
-            print(f"  -> 完成，耗時 {elapsed:.1f}s，alert_level={output.alert_level.value}")
+            preliminary_sec = preliminary_at[0] - start
+            verified_sec = verified_at[0] - start
+            print(
+                f"  -> 完成，初步警報 {preliminary_sec:.1f}s（{output.preliminary_alert_level.value}），"
+                f"驗證 {verified_sec:.1f}s（{output.verification_verdict or '略過'}），"
+                f"完整 {elapsed:.1f}s（{output.alert_level.value}）"
+            )
             results.append({
                 "record_id": record_id,
                 "status": "ok",
+                "preliminary_sec": round(preliminary_sec, 2),
+                "verified_sec": round(verified_sec, 2),
                 "elapsed_sec": round(elapsed, 1),
                 "output": json.loads(output.model_dump_json()),
             })
@@ -87,12 +102,17 @@ def main() -> None:
 
     total_elapsed = time.time() - overall_start
 
-    # 對照實驗會用 VLM_MODEL / LLM_MODEL 覆寫模型，報告裡記下實際用了哪組，
+    # 對照實驗會用 VLM_MODEL / LLM_MODEL / VERIFIER_MODEL 覆寫模型，報告裡記下實際用了哪組，
     # 之後比對報告時不用靠檔名猜
     app_config = load_config()
     report = {
         "source": f"0901/tinyformer_events_7.json -> {input_path.name}",
-        "models": {"vlm": app_config.vlm.model, "llm": app_config.llm.model},
+        "models": {
+            "vlm": app_config.vlm.model,
+            "llm": app_config.llm.model,
+            "verifier": (app_config.verifier or app_config.llm).model,
+            "vlm_view": get_settings().vlm_view,
+        },
         "total_records": len(records),
         "total_elapsed_sec": round(total_elapsed, 1),
         "results": results,

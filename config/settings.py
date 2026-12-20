@@ -22,6 +22,7 @@ TODO：
 """
 
 from functools import lru_cache
+from typing import Literal
 
 from dotenv import load_dotenv
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -84,6 +85,37 @@ class Settings(BaseSettings):
     # ---------- 畫面檔案（Frame）設定 ----------
     # FrameLoaderService 依 record.frame_file 到這個目錄底下找對應的圖片檔案
     frames_dir: str = "./frames"
+    # VLM 看哪種畫面（環境變數 VLM_VIEW）：
+    # - crop：依 spatial_bbox 外擴裁切的局部（原本的做法）
+    # - full：整張畫面、用紅框標出 spatial_bbox
+    # 加 full 的原因：sprint_spike 的框常常只框一個人，裁切後周圍真正在跑的人
+    # 多半被切掉；panic_scatter 這種「一群人往四周散開」本來就要看整體。
+    # - zoom：緊貼 spatial_bbox 裁切後放大（FrameLoaderService.zoom_bbox）
+    # 加 zoom 的原因：UCF 畫面只有 320x240，crop 外擴後幾乎等於整張畫面，
+    # 打架只佔角落一小塊，VLM 看不到肢體動作。
+    # 視覺相似度檢索（CLIP）不受影響，一律用裁切圖。
+    vlm_view: Literal["crop", "full", "zoom"] = "crop"
+    # 插圖、卡通等非監視器畫面不進入判斷流程（環境變數 NON_CAMERA_FILTER，
+    # 見 services/frame_filter.py）；只在 visual_embedding 是 clip 時生效
+    non_camera_filter: bool = True
+    # 驗證 prompt 的 contradict 條件（環境變數 VERIFIER_PROMPT），見
+    # prompts/verification_prompt.py；信任影像端之後只有 contradict 會撤回警報。
+    # 預設 contact：verifiers_752027（UCF 98 筆）default 撤回錯 2 筆（真打架被
+    # 寫成接吻、擁抱），contact 0 筆；obvious 一筆都沒擋對
+    verifier_prompt: Literal["default", "contact", "obvious"] = "contact"
+    # 場景模型推測為爆炸、縱火、槍擊的事件發 critical（環境變數 SCENE_CRITICAL），
+    # 見 services/alert_service.py 的 _CRITICAL_SCENE_TYPES
+    scene_critical: bool = True
+    # 驗證判 contradict 時是否撤回初步警報（環境變數 VLM_RETRACTION）。預設關：
+    # temperature=0 的 sweep 974459（UCF batch 1，qwen3-vl:4b-instruct）13 次撤回裡
+    # 4 次撤掉真事件（3 fight、1 crowd_locked），誤報只少 5 筆；batch 2／3 各只撤
+    # 1 次。關掉後 contradict 維持影像端的等級，只是不標「VLM 已確認」。
+    vlm_retraction: bool = False
+    # 同一支攝影機上次發出警報後幾秒內、等級沒有更高的新警報併進既有警報、
+    # 不另外通知（環境變數 ALERT_MERGE_SEC，0 表示不合併），見
+    # services/alert_throttle.py；VIDEO_FPS 用來把 frame_idx 換成秒數
+    alert_merge_sec: float = 20.0
+    video_fps: float = 30.0
 
     # ---------- 文件切塊（Chunking）設定 ----------
     # 對應 rag/chunking/recursive_chunker.py 的預設值

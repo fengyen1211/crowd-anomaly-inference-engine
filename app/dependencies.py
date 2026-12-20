@@ -27,12 +27,16 @@ from embedding.factory import EmbeddingFactory
 from llm.base import BaseLLMClient
 from llm.factory import LLMFactory
 from llm.reasoning_pipeline import ReasoningPipeline
+from llm.visual_verifier import VisualVerifier
 from rag.knowledge_indexer import KnowledgeBaseIndexer
 from rag.text_retriever import KnowledgeTextRetriever
 from rag.vector_store import ChromaVectorStore
 from rag.visual_indexer import VisualEventIndexer
 from rag.visual_retriever import VisualSimilarityRetriever
+from services.analysis_store import InMemoryAnalysisStore
 from services.alert_service import AlertComposerService
+from services.alert_throttle import AlertThrottle
+from services.frame_filter import NonCameraFrameFilter
 from services.frame_service import FrameLoaderService
 from services.ingestion_service import IngestionService
 from services.orchestrator_service import OrchestratorService
@@ -72,6 +76,19 @@ def get_llm_client(app_config: Optional[AppConfig] = None) -> BaseLLMClient:
     app_config = app_config or load_config()
     llm_config = app_config.llm
     return LLMFactory.create(llm_config.provider, model=llm_config.model)
+
+
+@lru_cache
+def get_verifier_client(app_config: Optional[AppConfig] = None) -> BaseLLMClient:
+    """
+    初步警報驗證用的 LLM（config.yaml 的 verifier 區塊或 VERIFIER_MODEL）。
+    沒有設定時回傳 get_llm_client() 的同一個實例，行為跟分開前一樣。
+    """
+    app_config = app_config or load_config()
+    if app_config.verifier is None:
+        return get_llm_client()
+    verifier_config = app_config.verifier
+    return LLMFactory.create(verifier_config.provider, model=verifier_config.model)
 
 
 @lru_cache
@@ -204,9 +221,32 @@ def get_alert_service() -> AlertComposerService:
     return AlertComposerService()
 
 
+@lru_cache
+def get_alert_throttle() -> Optional[AlertThrottle]:
+    """
+    同一支攝影機的警報合併（見 services/alert_throttle.py）；ALERT_MERGE_SEC=0 時不合併。
+
+    用 lru_cache 共用同一份：get_orchestrator_service() 每個請求都會重新組一個
+    Orchestrator，合併狀態要跨請求保留。
+    """
+    settings = get_settings()
+    if settings.alert_merge_sec <= 0:
+        return None
+    return AlertThrottle(window_sec=settings.alert_merge_sec, fps=settings.video_fps)
+
+
 def get_reasoning_pipeline() -> ReasoningPipeline:
     """組裝 Reasoning Module（需要額外注入 LLM 實作）。"""
     return ReasoningPipeline(get_llm_client())
+
+
+@lru_cache
+def get_analysis_store() -> InMemoryAnalysisStore:
+    """
+    背景分析結果的存放區。用 lru_cache 讓整個應用程式共用同一份——
+    /ingest 的背景任務寫入、/analysis 讀取，必須是同一個物件。
+    """
+    return InMemoryAnalysisStore()
 
 
 def get_orchestrator_service() -> OrchestratorService:
@@ -226,14 +266,25 @@ def get_orchestrator_service() -> OrchestratorService:
     參數（例如 settings: Settings），FastAPI 會誤判成請求 body 的
     一個欄位，導致 API 呼叫端必須多包一層 {"settings": ...} 才能用。
     """
+    # 插圖過濾沿用視覺檢索的 CLIP；不是 CLIP 時（mock 的向量是隨機的）不過濾
+    app_config = load_config()
+    frame_filter = (
+        NonCameraFrameFilter(get_visual_embedding_client())
+        if get_settings().non_camera_filter and app_config.visual_embedding.provider == "clip"
+        else None
+    )
     return OrchestratorService(
         ingestion_service=get_ingestion_service(),
         frame_service=get_frame_service(),
         vlm_client=get_vlm_client(),
+        visual_verifier=VisualVerifier(get_verifier_client(), get_settings().verifier_prompt),
         visual_embedding_provider=get_visual_embedding_client(),
         visual_retriever=get_visual_retriever(),
         text_retriever=get_text_retriever(),
         news_retriever=get_news_retriever(),
         reasoning_pipeline=get_reasoning_pipeline(),
         alert_service=get_alert_service(),
+        vlm_view=get_settings().vlm_view,
+        frame_filter=frame_filter,
+        alert_throttle=get_alert_throttle(),
     )

@@ -52,7 +52,7 @@ pip install -r requirements.txt
 cp .env.example .env
 
 # 3. 安裝並啟動 Ollama，下載預設用到的模型
-ollama pull qwen2.5vl:3b
+ollama pull qwen3-vl:4b-instruct
 ollama pull gemma3:4b
 ollama serve
 ```
@@ -85,7 +85,7 @@ llm:
 
 vlm:
   provider: ollama                 # mock / qwen2.5-vl / internvl / llava / minicpm_v / ollama
-  model: qwen2.5vl:3b
+  model: qwen3-vl:4b-instruct
 ```
 
 想在不啟動任何真實模型的情況下先測流程，把 `llm.provider` / `vlm.provider` 改成 `mock` 即可，幾秒內跑完，回傳的是假資料。
