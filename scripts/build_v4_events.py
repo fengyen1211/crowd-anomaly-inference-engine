@@ -18,14 +18,18 @@ v4 跟前幾批的差別
   40 支（UCF 正常影片、大部分 ShanghaiTech 測試片、med_21–24）當成「整支沒有
   異常」。逐幀 gt 欄與這些區間 99% 一致（17349 張中 145 張落在邊界上不一致）
 
-這裡做的選擇（之後要跟影像端確認）
------------------------------------
-- 事件類型：區間內重疊最多的群聚類型優先，沒有群聚才用單人類型，對應到推論端
-  的類型（_CROWD_TYPES、_SINGLE_TYPES）。v4 的單人類型多半來自場景模型
-  （source=scene），沿用第三批的 scene_ 大類
-- 代表幀：事件開始後 1 秒（短於 2 秒的事件取中點）最近的一張。第三批代表幀
-  用「段落第一幀」時，11/45 筆的代表幀落在標準答案外（見 1128 報告），晚 1 秒
-  是為了避開邊界，又不至於讓初步警報延遲太多
+這裡做的選擇（2026-12-21 已跟影像端確認）
+-----------------------------------------
+- 事件類型：區間內重疊最多的群聚類型優先（_CROWD_TYPES，群聚標註 55 段中類型
+  對 51 段），沒有群聚才用單人類型：
+  - source=rule（奔跑、逆行、騎車、跌倒）照細類型對應（_SINGLE_TYPES）
+  - source=scene（場景模型）只用大類 group（_SCENE_GROUP_TYPES）：細類型 13 類
+    在對得上的 7 段裡只對 3 段（逮捕被說成攻擊、打架被說成槍擊），大類對 5 段。
+    細類型 type_zh 只寫進 caption 當候選
+  - low_confidence=true（v4.5 起才有）-> 記錄的 low_confidence=True，警報固定 info
+- 代表幀：有群聚成分的事件取區間內 per_second 的 p_during 最高的那一秒（影像端
+  建議：偵測到的開始時間平均差約 2 秒，開始後 1 秒不一定最明顯）；只有單人
+  成分的事件 p_during 跟它無關，仍取開始後 1 秒（短於 2 秒的事件取中點）
 - 框：v4 沒有框，給整張畫面（VLM_VIEW=full 時本來就看整張）
 - 前後脈絡畫面：sprint_spike 取代表幀前後 0.5 秒（原本 ±15 幀），panic_scatter／
   counter_flow 取事件開始前、結束後 1 秒（原本 ±30 幀）
@@ -82,6 +86,13 @@ _SINGLE_TYPES = {
     "road_accident": "scene_traffic",
     "riding": "scene_uncertain", "fall_down": "scene_uncertain",
 }
+# 場景模型（source=scene）只用大類，細類型不可靠（見檔案頂端）
+_SCENE_GROUP_TYPES = {
+    "violence": "scene_violence",    # 暴力衝突：打架、攻擊、虐待、逮捕
+    "danger": "scene_danger",        # 危險事件：槍擊、縱火、爆炸、車禍
+    "property": "scene_property",    # 財物犯罪：搶劫、偷竊、闖空門
+    "vandalism": "scene_vandalism",  # 破壞
+}
 _PEAK_CONTEXT_TYPES = {"sprint_spike"}
 _SEGMENT_CONTEXT_TYPES = {"panic_scatter", "counter_flow"}
 
@@ -103,19 +114,41 @@ def _tiou(a: Interval, b: Interval) -> float:
     return inter / union if union > 0 else 0.0
 
 
-def _event_type(event: Dict[str, Any]) -> Tuple[str, str]:
-    """(推論端類型, v4 原始類型)：重疊最多的群聚類型優先，否則單人類型。"""
+def _map_part(key: str, part: Dict[str, Any]) -> Tuple[str, str]:
+    """一個組成部分 -> (推論端類型, 原始類型)。場景模型的單人事件用大類。"""
+    if key == "crowd":
+        return _CROWD_TYPES.get(part["type"], "scene_uncertain"), part["type"]
+    if part.get("source") == "scene":
+        return _SCENE_GROUP_TYPES.get(part.get("group", ""), "scene_uncertain"), part["type"]
+    return _SINGLE_TYPES.get(part["type"], "scene_uncertain"), part["type"]
+
+
+def _event_type(event: Dict[str, Any]) -> Tuple[str, str, bool]:
+    """(推論端類型, v4 原始類型, 是否低信心)：重疊最多的群聚類型優先，否則單人類型。"""
     span = (event["start_sec"], event["end_sec"])
-    for key, table in (("crowd", _CROWD_TYPES), ("single", _SINGLE_TYPES)):
+    for key in ("crowd", "single"):
         parts = [p for p in event.get(key) or [] if _overlap(span, (p["start_sec"], p["end_sec"])) > 0]
         if parts:
             best = max(parts, key=lambda p: _overlap(span, (p["start_sec"], p["end_sec"])))
-            return table.get(best["type"], "scene_uncertain"), best["type"]
+            return (*_map_part(key, best), bool(best.get("low_confidence")))
     # 組成部分都沒重疊（邊界取整造成）：退回第一個
-    for key, table in (("crowd", _CROWD_TYPES), ("single", _SINGLE_TYPES)):
+    for key in ("crowd", "single"):
         if event.get(key):
-            return table.get(event[key][0]["type"], "scene_uncertain"), event[key][0]["type"]
-    return "scene_uncertain", "unknown"
+            first = event[key][0]
+            return (*_map_part(key, first), bool(first.get("low_confidence")))
+    return "scene_uncertain", "unknown", False
+
+
+def _rep_time(event: Dict[str, Any], per_second: List[Dict[str, Any]]) -> Tuple[float, str]:
+    """代表幀時間與選法：有群聚成分取區間內 p_during 最高的那一秒，否則開始後 1 秒。"""
+    start, end = event["start_sec"], event["end_sec"]
+    if event.get("crowd"):
+        secs = [p for p in per_second if start - 0.5 <= p["sec"] <= end and p.get("p_during") is not None]
+        if secs:
+            peak = max(secs, key=lambda p: p["p_during"])
+            # per_second 的 sec 視為那一秒的開始，取那一秒的中間，夾在事件區間內
+            return min(max(peak["sec"] + 0.5, start), end), f"p_during 峰值 {peak['p_during']:.2f}（{peak['sec']}s）"
+    return start + min(_REP_OFFSET_SEC, (end - start) / 2), "開始後 1 秒"
 
 
 def _nearest(frames: List[Dict[str, Any]], t: float) -> Dict[str, Any]:
@@ -126,7 +159,12 @@ def _caption(video: str, event: Dict[str, Any], event_type: str, raw_type: str) 
     parts = []
     for key, zh in (("crowd", "群聚模型"), ("single", "單人事件")):
         for p in event.get(key) or []:
-            parts.append(f"{zh}：{p.get('type_zh', p['type'])} {p['start_sec']:.1f}s-{p['end_sec']:.1f}s")
+            if p.get("source") == "scene":
+                name = f"{p.get('group_zh', p.get('group'))}（細類型候選：{p.get('type_zh', p['type'])}，僅供參考）"
+            else:
+                name = p.get("type_zh", p["type"])
+            flag = "，低信心" if p.get("low_confidence") else ""
+            parts.append(f"{zh}：{name} {p['start_sec']:.1f}s-{p['end_sec']:.1f}s{flag}")
     return (
         f"【影像端 v4 群聚模型與單人事件合併結果，未經人工驗證】來源影片：{video}，"
         f"異常區間約 {event['start_sec']:.1f}s-{event['end_sec']:.1f}s（{event['level']}）。"
@@ -162,8 +200,8 @@ def _build_video(json_path: Path, frame_rows: List[Dict[str, str]], frames_root:
     records, labels = [], []
     for event in data.get("fused_events") or []:
         start, end = event["start_sec"], event["end_sec"]
-        event_type, raw_type = _event_type(event)
-        rep_t = start + min(_REP_OFFSET_SEC, (end - start) / 2)
+        event_type, raw_type, low_conf = _event_type(event)
+        rep_t, rep_how = _rep_time(event, data.get("per_second") or [])
         rep = _nearest(frames, rep_t)
         frame_bytes = (frames_root / video / rep["file"]).read_bytes()
         width, height = Image.open(io.BytesIO(frame_bytes)).size
@@ -199,6 +237,7 @@ def _build_video(json_path: Path, frame_rows: List[Dict[str, str]], frames_root:
             "predicted_event_type": event_type,
             "label_source": "v4_crowd_single_fused_unvalidated",
             "confidence": 0.0,
+            "low_confidence": low_conf,
             "collective_motion": None,
             "caption": _caption(video, event, event_type, raw_type),
             "embedding": embedding,
@@ -217,7 +256,7 @@ def _build_video(json_path: Path, frame_rows: List[Dict[str, str]], frames_root:
         else:
             danger = "none"
         note = (
-            f"事件 {start:.1f}–{end:.1f}s，代表幀 frame {rep['frame']}（{rep['time']:.1f}s）"
+            f"事件 {start:.1f}–{end:.1f}s，代表幀 frame {rep['frame']}（{rep['time']:.1f}s，{rep_how}）"
             f"{'在' if rep_in else '不在'}時段內；"
             + (f"標準答案 {truth_text}（v4 gt）內，最大 tIoU {best_tiou:.2f}" if truth
                else "這支影片沒有異常時段（正常影片）")

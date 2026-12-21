@@ -96,6 +96,11 @@ class RawEventRecord(BaseModel):
     # 沒有任何地方讀取它，給預設值即可。
     confidence: float = 0.0
 
+    # 影像端標記的低信心事件（v4.5 起單人場景事件有 low_confidence 欄位）。
+    # 影像端建議「只提醒、不發警報」：為 True 時警報等級固定為 info，見
+    # services/alert_service.py 的 _severity()。
+    low_confidence: bool = False
+
     # 個體層級事件（例如單人速度異常尖峰）沒有「群體」可言，
     # 自然也沒有群體移動統計，因此允許 None。
     collective_motion: Optional[CollectiveMotion] = None

@@ -113,7 +113,8 @@ class AlertComposerService:
         等級只看事件類型：panic 類 critical，其他 warning。VLM 驗證完成後由
         compose_verified() 確認或撤回。
         """
-        severity = _severity(event_record.predicted_event_type, rejected=False)
+        severity = _severity(event_record.predicted_event_type, rejected=False,
+                             low_confidence=event_record.low_confidence)
         alert = Alert(
             record_id=event_record.record_id,
             severity=severity,
@@ -221,10 +222,11 @@ def _severity_from_verification(event_record: RawEventRecord, vlm_observation: V
             get_settings().vlm_retraction
             and vlm_observation.verification_verdict == VerificationVerdict.CONTRADICT
         ),
+        low_confidence=event_record.low_confidence,
     )
 
 
-def _severity(event_type: str, rejected: bool) -> AlertSeverity:
+def _severity(event_type: str, rejected: bool, low_confidence: bool = False) -> AlertSeverity:
     """
     純規則邏輯（信任影像端）：
     1. 驗證判 contradict（描述明顯是別的事）且開了 VLM_RETRACTION -> info
@@ -240,8 +242,11 @@ def _severity(event_type: str, rejected: bool) -> AlertSeverity:
     48/52 誤報——漏報幾乎消失，誤報量改由影像端的準確度決定。
 
     contradict 不看信心：contradict >= 0.8 才降級的版本重算結果幾乎相同。
+
+    影像端標成 low_confidence 的事件一律 info（影像端 2026-12 建議只提醒、
+    不發警報），優先於以上規則。
     """
-    if rejected:
+    if rejected or low_confidence:
         return AlertSeverity.INFO
 
     if event_type in _PANIC_EVENT_TYPES:
