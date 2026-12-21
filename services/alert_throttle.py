@@ -5,14 +5,23 @@ services/alert_throttle.py
 
 影像端常在同一段異常裡連續觸發好幾筆事件（第二批 UCF 的 Explosion013 有
 7 筆、Shooting043 有 6 筆落在標準答案時段外），每筆都發一則警報會讓值班
-人員被重複的通知淹沒。這裡記住每支攝影機上次「發出」的警報，之後
-ALERT_MERGE_SEC 秒內、等級沒有更高的事件就併進那則警報（前端更新既有
-警報，不另外跳通知）；等級升高（warning -> critical）照發。
+人員被重複的通知淹沒。這裡把每支攝影機的警報當成一段「警報區間」：
+- 新事件距離這段區間的**上一筆事件** ALERT_MERGE_SEC 秒內、等級沒有更高，
+  就併進這則警報（前端更新既有警報，不另外跳通知），並把區間延長到這筆
+- 超過 ALERT_MERGE_SEC 秒沒有新事件，區間結束，下一筆另外發出
+- 等級升高（warning -> critical）照發
+- 區間從發出起超過 ALERT_MAX_EPISODE_SEC 秒，下一筆照發一次（提醒值班
+  人員狀況還在持續；也避免熱鬧的場景讓一則警報永遠延續下去）
 
-依據：reports/alert_merge_1117/simulate_merge.py 用 sweep_792767（第二批 99
-筆）離線模擬，20 秒時發出的警報 96 -> 51 則（時段外 64 -> 36）；標準答案
-時段有警報涵蓋的仍是 20/26 段，被合併的時段都是 4～17 秒前已經從同一支
-攝影機發出警報（影像端 DURING 常比標準答案早幾秒開始）。
+依據
+----
+1117 第一版只看「距離上次發出」20 秒（sweep_792767 離線模擬：96 -> 51 則）。
+1221 參考 Instruct2Alert（arXiv 2612.12805）的「解除容忍時間」改成從上一筆
+事件算，scripts/simulate_alert_controller.py 用四批 sweep 模擬 60 秒：通知
+b1 98 -> 12、b2 96 -> 24、b3 43 -> 26、v4 302 -> 122，標準答案時段的召回
+完全不變（b2 25/26、v4 107/184）；誤報段 b2 53 -> 0、v4 167 -> 35。同一篇
+的另一半「要連續出現 k 筆才發」在我們的資料上不適用：每支影片通常只有
+1～3 筆事件，k=2 時第三批召回 25/26 -> 6/26。
 
 被合併的事件照樣跑完 VLM 驗證與完整分析，結果寫進 Alert.merged_into 指向
 的那則警報，資訊不會遺失；這裡只決定要不要另外通知。
@@ -39,7 +48,8 @@ _RANK = {AlertSeverity.INFO: 0, AlertSeverity.WARNING: 1, AlertSeverity.CRITICAL
 @dataclass
 class _OpenAlert:
     record_id: str
-    time_sec: float
+    start_sec: float  # 這則警報發出時的影片時間
+    last_sec: float  # 區間內最後一筆事件的影片時間
     severity: AlertSeverity
 
 
@@ -50,9 +60,10 @@ def _camera_key(record: RawEventRecord) -> str:
 class AlertThrottle:
     """記住每支攝影機上次發出的警報，決定新事件要另發還是合併。"""
 
-    def __init__(self, window_sec: float, fps: float) -> None:
+    def __init__(self, window_sec: float, fps: float, max_episode_sec: float = 0.0) -> None:
         self._window_sec = window_sec
         self._fps = fps
+        self._max_episode_sec = max_episode_sec  # 0 表示不限
         self._open: Dict[str, _OpenAlert] = {}
         # FastAPI 背景任務可能同時處理多筆事件
         self._lock = threading.Lock()
@@ -71,15 +82,17 @@ class AlertThrottle:
             prev = self._open.get(key)
             if (
                 prev is not None
-                and 0 <= time_sec - prev.time_sec <= self._window_sec
+                and 0 <= time_sec - prev.last_sec <= self._window_sec
                 and _RANK[severity] <= _RANK[prev.severity]
+                and not (self._max_episode_sec > 0 and time_sec - prev.start_sec > self._max_episode_sec)
             ):
                 logger.info(
-                    "AlertThrottle 合併：record_id=%s 併入 %s（相隔 %.1f 秒）",
-                    record.record_id, prev.record_id, time_sec - prev.time_sec,
+                    "AlertThrottle 合併：record_id=%s 併入 %s（距上一筆 %.1f 秒）",
+                    record.record_id, prev.record_id, time_sec - prev.last_sec,
                 )
+                prev.last_sec = max(prev.last_sec, time_sec)
                 return prev.record_id
-            self._open[key] = _OpenAlert(record.record_id, time_sec, severity)
+            self._open[key] = _OpenAlert(record.record_id, time_sec, time_sec, severity)
             return None
 
     def release(self, record: RawEventRecord) -> None:
