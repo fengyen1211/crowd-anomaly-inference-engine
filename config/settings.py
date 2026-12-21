@@ -100,9 +100,13 @@ class Settings(BaseSettings):
     non_camera_filter: bool = True
     # 驗證 prompt 的 contradict 條件（環境變數 VERIFIER_PROMPT），見
     # prompts/verification_prompt.py；信任影像端之後只有 contradict 會撤回警報。
-    # 預設 contact：verifiers_752027（UCF 98 筆）default 撤回錯 2 筆（真打架被
-    # 寫成接吻、擁抱），contact 0 筆；obvious 一筆都沒擋對
-    verifier_prompt: Literal["default", "contact", "obvious", "benign"] = "contact"
+    # 原本預設 contact：verifiers_752027（UCF 98 筆）default 撤回錯 2 筆（真打架
+    # 被寫成接吻、擁抱），contact 0 筆；obvious 一筆都沒擋對。
+    # 1221 起預設 benign（contradict 同 contact，support 要排除外觀相似的正常情況）：
+    # 同一份 qwen3-vl 描述（verifiers_1075553/57/61，三批 237 筆、30 支影片）
+    # 「VLM 已確認」的準確度 50% -> 54%（以影片重抽的 95% 區間 +1.9～+8.3 點），
+    # 時段外判 support 42% -> 36%，時段內不變；每筆多約 0.2 秒
+    verifier_prompt: Literal["default", "contact", "obvious", "benign"] = "benign"
     # 場景模型推測為爆炸、縱火、槍擊的事件發 critical（環境變數 SCENE_CRITICAL），
     # 見 services/alert_service.py 的 _CRITICAL_SCENE_TYPES
     scene_critical: bool = True
@@ -111,10 +115,15 @@ class Settings(BaseSettings):
     # 4 次撤掉真事件（3 fight、1 crowd_locked），誤報只少 5 筆；batch 2／3 各只撤
     # 1 次。關掉後 contradict 維持影像端的等級，只是不標「VLM 已確認」。
     vlm_retraction: bool = False
-    # 同一支攝影機上次發出警報後幾秒內、等級沒有更高的新警報併進既有警報、
+    # 同一支攝影機距離上一筆事件幾秒內、等級沒有更高的新警報併進既有警報、
     # 不另外通知（環境變數 ALERT_MERGE_SEC，0 表示不合併），見
-    # services/alert_throttle.py；VIDEO_FPS 用來把 frame_idx 換成秒數
-    alert_merge_sec: float = 20.0
+    # services/alert_throttle.py；VIDEO_FPS 用來把 frame_idx 換成秒數。
+    # 1221 由 20 改 60（四批離線模擬召回不變、通知減少，見 alert_throttle.py）
+    alert_merge_sec: float = 60.0
+    # 一則警報從發出起最多延續幾秒，超過就再發一次（環境變數
+    # ALERT_MAX_EPISODE_SEC，0 表示不限）；UCF 測試影片大多 1～3 分鐘，
+    # 這個值在現有資料上幾乎不會觸發，是給長時間監看的保險
+    alert_max_episode_sec: float = 300.0
     video_fps: float = 30.0
 
     # ---------- 文件切塊（Chunking）設定 ----------

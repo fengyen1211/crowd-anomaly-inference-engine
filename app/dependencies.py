@@ -232,7 +232,9 @@ def get_alert_throttle() -> Optional[AlertThrottle]:
     settings = get_settings()
     if settings.alert_merge_sec <= 0:
         return None
-    return AlertThrottle(window_sec=settings.alert_merge_sec, fps=settings.video_fps)
+    return AlertThrottle(
+        window_sec=settings.alert_merge_sec, fps=settings.video_fps, max_episode_sec=settings.alert_max_episode_sec
+    )
 
 
 def get_reasoning_pipeline() -> ReasoningPipeline:

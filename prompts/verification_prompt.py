@@ -16,7 +16,7 @@ verification_verdict／visual_confidence（呼叫邏輯在 llm/visual_verifier.p
   「快速移動／相向而行／遮臉，可能與打架有關」，所以再補一條：理由要靠
   「可能、暗示」才連得上就判 uncertain；fight 的行為說明也寫明什麼不算
 
-contradict 的條件有三個版本（VERIFIER_PROMPT，見 config/settings.py）。信任
+contradict 的條件有四個版本（VERIFIER_PROMPT，見 config/settings.py）。信任
 影像端之後只有 contradict 會撤回警報，所以這裡的寬嚴直接決定漏報：
 - default：描述明顯是別的事就判 contradict（正常走動、表演、插圖……）
 - contact：同 default，但 fight 的描述裡有身體接觸（擁抱、親吻、握手）時
