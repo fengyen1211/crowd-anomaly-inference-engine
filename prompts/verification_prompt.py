@@ -63,6 +63,15 @@ _SCENE_HINT = (
     "請看描述中有沒有寫出異常狀況，例如火光、煙霧、爆炸、物品被破壞、有人持武器、"
     "打鬥、搶奪或有人倒地，不限於推測的類型"
 )
+# 影像端 v4 的場景模型改送大類（2026-12-21），「暴力衝突」（打架、攻擊、虐待、
+# 逮捕）對應 scene_violence。原本這些事件歸成 fight，套用 fight 寫明「什麼不算」
+# 的說明；改成通用的場景說明後，sweep_1081478 時段外判 support 從 10/59 升到
+# 19/59。所以 scene_violence 沿用 fight 的行為說明與正常情況，只在前面註明是
+# 場景模型的推測。
+_SCENE_SPECIFIC_HINTS = {
+    "scene_violence": "場景模型推測畫面中有暴力衝突（細類型常常不準）：" + _EVENT_TYPE_HINTS["fight"],
+}
+
 # 場景事件的 contradict 只留給明顯的偵測錯誤。sweep_792426（第二批，qwen2.5vl:3b）
 # 時段內 26 筆場景事件只有 1 筆描述提到火、煙、破壞這類字眼，真的爆炸、縱火
 # 大多被寫成「在購物」「在走動」，跟時段外的誤報（49 筆中 1 筆）分不開；
@@ -97,6 +106,8 @@ _BENIGN_RULE = (
 
 
 def _benign_for(event_type: str):
+    if event_type == "scene_violence":
+        return _BENIGN_COUNTERPARTS["fight"]
     if event_type.startswith(_SCENE_PREFIX):
         return _SCENE_BENIGN
     return _BENIGN_COUNTERPARTS.get(event_type)
@@ -104,6 +115,8 @@ def _benign_for(event_type: str):
 
 def _hint_for(event_type: str):
     """事件類型的行為說明；場景事件依推測類別產生，未知類型回傳 None。"""
+    if event_type in _SCENE_SPECIFIC_HINTS:
+        return _SCENE_SPECIFIC_HINTS[event_type]
     if event_type.startswith(_SCENE_PREFIX):
         return _SCENE_HINT.format(category=event_type[len(_SCENE_PREFIX):])
     return _EVENT_TYPE_HINTS.get(event_type)
